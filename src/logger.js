@@ -67,7 +67,8 @@ function getLogs({ limit = MAX_LOGS, offset = 0, date = '', pathLike = '' } = {}
     .all(params)
     .map((row) => ({
       id: row.id,
-      timestamp: row.created_at,
+      // SQLite datetime('now') 存的是无时区后缀的 UTC，补上 Z 避免被当成浏览器本地时间
+      timestamp: `${row.created_at.replace(' ', 'T')}Z`,
       method: row.method,
       path: row.path,
       status: row.status,

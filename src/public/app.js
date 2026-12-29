@@ -772,6 +772,10 @@ async function refreshLogs() {
   }
 }
 
+function formatLogTime(timestamp) {
+  return new Date(timestamp).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+}
+
 function renderLogs() {
   const tbody = $('logs-body');
   tbody.innerHTML = '';
@@ -780,8 +784,7 @@ function renderLogs() {
   $('logs-list').classList.toggle('hidden', !hasLogs);
   for (const log of logsData) {
     const tr = el('tr', { onclick: () => showLogDetail(log) });
-    const time = new Date(log.timestamp);
-    tr.appendChild(el('td', {}, time.toLocaleString('zh-CN')));
+    tr.appendChild(el('td', {}, formatLogTime(log.timestamp)));
     tr.appendChild(el('td', {}, el('span', { class: `method-badge method-${log.method}` }, log.method)));
     tr.appendChild(el('td', { style: 'font-family: monospace;' }, log.path));
     const hasQuery = Object.keys(log.query || {}).length > 0;
@@ -797,8 +800,7 @@ function renderLogs() {
 }
 
 function showLogDetail(log) {
-  const time = new Date(log.timestamp);
-  $('log-time').textContent = time.toLocaleString('zh-CN');
+  $('log-time').textContent = formatLogTime(log.timestamp);
   $('log-method').textContent = log.method;
   $('log-path').textContent = log.path;
   $('log-headers').textContent = JSON.stringify(log.headers || {}, null, 2);
