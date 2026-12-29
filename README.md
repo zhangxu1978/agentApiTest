@@ -144,16 +144,20 @@ curl.exe -X POST http://localhost:3000/api/auth/login `
 
 ```
 agentApiTest/
-├── server.js                # Express 入口
+├── server.js                # Express 入口（含 /mcp 挂载）
+├── mcp-server.js            # MCP Stdio 独立启动入口（npm run mcp）
 ├── package.json
 ├── data/mock.db             # SQLite 数据库（运行时生成）
 └── src/
     ├── db.js                # SQLite 初始化 + 建表
     ├── configService.js     # 配置 CRUD
+    ├── tools.js             # 核心工具定义与执行（内置 Agent 与 MCP 共用）
+    ├── mcpServer.js         # MCP Server 工厂与工具注册
     ├── validator.js         # 参数/请求头校验
     ├── response.js          # 响应/错误格式化
     ├── routes/
     │   ├── admin.js         # 管理 API: /admin/api/configs
+    │   ├── mcp.js           # MCP Streamable HTTP 路由: /mcp
     │   └── mock.js          # Mock 路由: catch-all 分发
     └── public/              # Web 管理界面（静态资源）
         ├── index.html
@@ -172,6 +176,67 @@ agentApiTest/
 - `DELETE /admin/api/configs/:id`       删除
 
 请求/响应均为 JSON。
+
+---
+
+## MCP（供外部 AI 调用项目工具）
+
+本项目已内置 MCP Server，支持 **Streamable HTTP** 和 **Stdio** 两种接入方式，外部 AI（如 TRAE、Cursor、Claude Desktop 等）可直接调用 Mock 接口管理与测试工具。
+
+### 方式一：Streamable HTTP（推荐，随 Web 服务启动）
+
+先启动服务：`npm start`（默认端口 `3421`，可用环境变量 `PORT` 修改）。MCP 地址为：
+
+```
+http://localhost:3421/mcp
+```
+
+在 AI 客户端的 MCP 配置中添加（以 JSON 配置为例）：
+
+```json
+{
+  "mcpServers": {
+    "api-mock": {
+      "url": "http://localhost:3421/mcp"
+    }
+  }
+}
+```
+
+> 无状态 Streamable HTTP 模式，支持标准 MCP 客户端通过 POST 通信；`GET /mcp` 返回 405。若希望外部 AI 通过 `testMockRequest` 测到本服务，请确保访问地址与 `PORT` 一致（或通过环境变量 `MOCK_BASE_URL` 指定）。
+
+### 方式二：Stdio（由 AI 客户端直接拉起子进程）
+
+在 AI 客户端的 MCP 配置中添加：
+
+```json
+{
+  "mcpServers": {
+    "api-mock": {
+      "command": "node",
+      "args": ["d:\\work\\work\\git\\tools\\agentApiTest\\mcp-server.js"]
+    }
+  }
+}
+```
+
+也可以手动执行 `npm run mcp` 启动 Stdio 模式。Stdio 与 Web 服务共用同一个 SQLite 数据库（`data/mock.db`），配置实时互通。若使用 `testMockRequest` 测试接口，请确保 Web 服务也已启动（或设置 `MOCK_BASE_URL`）。
+
+### MCP 工具列表
+
+| 工具名 | 说明 |
+|--------|------|
+| `listConfigs` | 获取所有 Mock 接口列表 |
+| `getConfig` | 根据 ID 获取接口详情（入参、请求头、条件返回规则） |
+| `createConfig` | 创建 Mock 接口（支持 SOAP、条件返回规则等） |
+| `updateConfig` | 更新 Mock 接口配置 |
+| `deleteConfig` | 删除 Mock 接口 |
+| `listFiles` | 获取已上传文件列表 |
+| `getFile` | 获取文件 Markdown 内容 |
+| `ingestTextFile` | 将文本形式的接口文档保存到文件库 |
+| `convertFile` | 将本地文件（docx/pdf/图片等）转换为 Markdown（不入库） |
+| `testMockRequest` | 向 Mock 服务发送真实 HTTP 请求，验证配置与参数校验 |
+| `getMockLogs` | 查询 Mock 访问日志，排查请求失败或规则未命中原因 |
 
 ---
 

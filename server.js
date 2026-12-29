@@ -8,6 +8,7 @@ const adminRouter = require('./src/routes/admin');
 const agentRouter = require('./src/routes/agent');
 const filesRouter = require('./src/routes/files');
 const convertRouter = require('./src/routes/convert');
+const mcpRouter = require('./src/routes/mcp');
 const mockRouter = require('./src/routes/mock');
 
 const app = express();
@@ -38,6 +39,9 @@ app.use('/files', filesRouter);
 // Public conversion API (upload file → return markdown)
 app.use('/api/convert', convertRouter);
 
+// MCP server (Streamable HTTP, stateless)
+app.use('/mcp', mcpRouter);
+
 // Catch-all mock dispatcher (must be last)
 app.use(mockRouter);
 
@@ -52,5 +56,6 @@ app.listen(PORT, () => {
   console.log(`\n  agent-api-test running`);
   console.log(`  Admin UI : http://localhost:${PORT}/`);
   console.log(`  Admin API: http://localhost:${PORT}/admin/api/configs`);
+  console.log(`  MCP (HTTP): http://localhost:${PORT}/mcp`);
   console.log(`  Mock APIs: registered dynamically from DB\n`);
 });
