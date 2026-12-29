@@ -1,9 +1,10 @@
 'use strict';
 
 const db = require('./db');
+const { isValidXml, DEFAULT_SOAP_CONTENT_TYPE } = require('./soap');
 
-const ALLOWED_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
-const ALLOWED_LOCATIONS = ['query', 'body', 'path'];
+const ALLOWED_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'SOAP'];
+const ALLOWED_LOCATIONS = ['query', 'body', 'path', 'xml'];
 const ALLOWED_TYPES = ['string', 'number', 'boolean', 'object', 'array'];
 
 function nowIso() {
@@ -41,6 +42,62 @@ function validateTree(params, opts = {}) {
   return errors;
 }
 
+function parseResponseRules(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function validateResponseRules(rules, isSoap) {
+  if (rules === undefined) return [];
+  if (!Array.isArray(rules)) return ['response_rules 必须是数组'];
+  const errors = [];
+  rules.forEach((r, i) => {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) {
+      errors.push(`response_rules[${i}] 必须是对象`);
+      return;
+    }
+    if (!ALLOWED_LOCATIONS.includes(r.location)) {
+      errors.push(`response_rules[${i}].location 必须是 ${ALLOWED_LOCATIONS.join('/')} 之一`);
+    }
+    if (!r.field || !String(r.field).trim()) {
+      errors.push(`response_rules[${i}].field 必填`);
+    }
+    if (r.value === undefined || r.value === null) {
+      errors.push(`response_rules[${i}].value 必填`);
+    }
+    if (r.response_body === undefined || r.response_body === null || r.response_body === '') {
+      errors.push(`response_rules[${i}].response_body 必填`);
+    } else if (isSoap) {
+      if (!isValidXml(normalizeBody(r.response_body))) {
+        errors.push(`response_rules[${i}].response_body 必须是合法的 XML 字符串`);
+      }
+    } else {
+      try {
+        JSON.parse(normalizeBody(r.response_body));
+      } catch (e) {
+        errors.push(`response_rules[${i}].response_body 必须是合法 JSON 字符串`);
+      }
+    }
+  });
+  return errors;
+}
+
+function normalizeResponseRules(rules) {
+  if (!Array.isArray(rules)) return [];
+  return rules.map((r) => ({
+    location: r.location,
+    field: String(r.field).trim(),
+    value: String(r.value),
+    response_body: normalizeBody(r.response_body)
+  }));
+}
+
 function validateConfigPayload(payload, { partial = false } = {}) {
   const errors = [];
   if (!partial || payload.name !== undefined) {
@@ -58,6 +115,7 @@ function validateConfigPayload(payload, { partial = false } = {}) {
       errors.push(`method 必须是 ${ALLOWED_METHODS.join('/')} 之一`);
     }
   }
+  const isSoap = String(payload.method || '').toUpperCase() === 'SOAP';
   if (payload.response_status !== undefined && payload.response_status !== null && payload.response_status !== '') {
     const n = Number(payload.response_status);
     if (!Number.isInteger(n) || n < 100 || n > 599) {
@@ -67,6 +125,10 @@ function validateConfigPayload(payload, { partial = false } = {}) {
   if (!partial || payload.response_body !== undefined) {
     if (payload.response_body === undefined || payload.response_body === null) {
       errors.push('response_body 必填');
+    } else if (isSoap) {
+      if (!isValidXml(normalizeBody(payload.response_body))) {
+        errors.push('SOAP 接口的 response_body 必须是合法的 XML 字符串');
+      }
     } else {
       try {
         JSON.parse(normalizeBody(payload.response_body));
@@ -78,6 +140,10 @@ function validateConfigPayload(payload, { partial = false } = {}) {
   if (!partial || payload.error_format !== undefined) {
     if (payload.error_format === undefined || payload.error_format === null) {
       errors.push('error_format 必填');
+    } else if (isSoap) {
+      if (!isValidXml(normalizeBody(payload.error_format))) {
+        errors.push('SOAP 接口的 error_format 必须是合法的 XML 字符串（SOAP Fault 模板）');
+      }
     } else {
       try {
         JSON.parse(normalizeBody(payload.error_format));
@@ -92,6 +158,7 @@ function validateConfigPayload(payload, { partial = false } = {}) {
   if (payload.headers !== undefined && !Array.isArray(payload.headers)) {
     errors.push('headers 必须是数组');
   }
+  errors.push(...validateResponseRules(payload.response_rules, isSoap));
   if (Array.isArray(payload.params)) {
     errors.push(...validateTree(payload.params, { topLevel: true }));
   }
@@ -203,6 +270,7 @@ function getConfig(id) {
     content_type: row.content_type,
     response_status: row.response_status,
     response_body: row.response_body,
+    response_rules: parseResponseRules(row.response_rules),
     error_format: row.error_format,
     description: row.description,
     source_file_id: row.source_file_id || null,
@@ -212,8 +280,11 @@ function getConfig(id) {
   };
 }
 
+// SOAP 接口按 POST 匹配，其余按 HTTP 方法精确匹配
 function getConfigByPath(method, path) {
-  const row = db.prepare('SELECT * FROM api_configs WHERE method = ? AND path = ?').get(method.toUpperCase(), path);
+  const rows = db.prepare('SELECT * FROM api_configs WHERE path = ?').all(path);
+  const wanted = String(method).toUpperCase();
+  const row = rows.find((r) => (r.method === 'SOAP' ? 'POST' : r.method) === wanted);
   if (!row) return null;
   return {
     id: row.id,
@@ -223,6 +294,7 @@ function getConfigByPath(method, path) {
     content_type: row.content_type,
     response_status: row.response_status,
     response_body: row.response_body,
+    response_rules: parseResponseRules(row.response_rules),
     error_format: row.error_format,
     description: row.description,
     created_at: row.created_at,
@@ -284,15 +356,16 @@ function createConfig(payload) {
   const now = nowIso();
   const tx = db.transaction(() => {
     const info = db.prepare(`
-      INSERT INTO api_configs (name, path, method, content_type, response_status, response_body, error_format, description, source_file_id, created_at, updated_at)
-      VALUES (@name, @path, @method, @content_type, @response_status, @response_body, @error_format, @description, @source_file_id, @now, @now)
+      INSERT INTO api_configs (name, path, method, content_type, response_status, response_body, response_rules, error_format, description, source_file_id, created_at, updated_at)
+      VALUES (@name, @path, @method, @content_type, @response_status, @response_body, @response_rules, @error_format, @description, @source_file_id, @now, @now)
     `).run({
       name: payload.name,
       path: payload.path,
       method: String(payload.method).toUpperCase(),
-      content_type: payload.content_type || 'application/json; charset=utf-8',
+      content_type: payload.content_type || (String(payload.method).toUpperCase() === 'SOAP' ? DEFAULT_SOAP_CONTENT_TYPE : 'application/json; charset=utf-8'),
       response_status: payload.response_status ? Number(payload.response_status) : 200,
       response_body: normalizeBody(payload.response_body),
+      response_rules: JSON.stringify(normalizeResponseRules(payload.response_rules)),
       error_format: normalizeBody(payload.error_format),
       description: payload.description || null,
       source_file_id: payload.source_file_id ? Number(payload.source_file_id) : null,
@@ -323,6 +396,7 @@ function updateConfig(id, payload) {
       method: payload.method ?? existing.method,
       response_status: payload.response_status ?? existing.response_status,
       response_body: payload.response_body ?? existing.response_body,
+      response_rules: payload.response_rules !== undefined ? payload.response_rules : parseResponseRules(existing.response_rules),
       error_format: payload.error_format ?? existing.error_format,
       params: payload.params,
       headers: payload.headers
@@ -339,7 +413,7 @@ function updateConfig(id, payload) {
     db.prepare(`
       UPDATE api_configs
       SET name=@name, path=@path, method=@method, content_type=@content_type,
-          response_status=@response_status, response_body=@response_body, error_format=@error_format,
+          response_status=@response_status, response_body=@response_body, response_rules=@response_rules, error_format=@error_format,
           description=@description, source_file_id=@source_file_id, updated_at=@now
       WHERE id=@id
     `).run({
@@ -350,6 +424,9 @@ function updateConfig(id, payload) {
       content_type: payload.content_type ?? existing.content_type,
       response_status: payload.response_status !== undefined ? Number(payload.response_status) : existing.response_status,
       response_body: payload.response_body !== undefined ? normalizeBody(payload.response_body) : existing.response_body,
+      response_rules: payload.response_rules !== undefined
+        ? JSON.stringify(normalizeResponseRules(payload.response_rules))
+        : (existing.response_rules || '[]'),
       error_format: payload.error_format !== undefined ? normalizeBody(payload.error_format) : existing.error_format,
       description: payload.description !== undefined ? payload.description : existing.description,
       source_file_id: payload.source_file_id !== undefined ? (payload.source_file_id ? Number(payload.source_file_id) : null) : existing.source_file_id,

@@ -15,6 +15,8 @@ const PORT = process.env.PORT || 3421;
 
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+// SOAP 请求体：text/xml / application/soap+xml 解析为字符串，交给 mock 路由处理
+app.use(express.text({ type: ['text/xml', 'application/soap+xml'], limit: '5mb' }));
 
 // Health check
 app.get('/health', (req, res) => {

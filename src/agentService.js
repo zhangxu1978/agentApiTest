@@ -24,6 +24,21 @@ function loadConfig() {
 
 loadConfig();
 
+const RESPONSE_RULES_SCHEMA = {
+  type: 'array',
+  description: '条件返回规则数组（可选）。按顺序做单参数精确匹配，命中第一条即返回该规则的 response_body；未配置或未命中时返回默认 response_body。',
+  items: {
+    type: 'object',
+    properties: {
+      location: { type: 'string', enum: ['query', 'body', 'path', 'xml'], description: '参数位置：query/body/path/xml（xml 仅 SOAP 接口生效）' },
+      field: { type: 'string', description: '参数名，支持嵌套点路径，如 outPresId、input.req_info.pres_no' },
+      value: { type: 'string', description: '精确匹配的值（按字符串比较），如 A、B、123' },
+      response_body: { type: 'string', description: '命中后返回的数据：非 SOAP 接口必须是合法 JSON 字符串，SOAP 接口必须是合法 XML 字符串' }
+    },
+    required: ['location', 'field', 'value', 'response_body']
+  }
+};
+
 const TOOLS = [
   {
     type: 'function',
@@ -57,14 +72,15 @@ const TOOLS = [
         properties: {
           name: { type: 'string', description: '接口名称，如：用户登录' },
           path: { type: 'string', description: '访问路径，必须以 / 开头，如：/api/auth/login' },
-          method: { type: 'string', description: 'HTTP方法，可选值：GET、POST、PUT、DELETE、PATCH', enum: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'] },
-          response_body: { type: 'string', description: '返回的JSON数据，必须是有效的JSON字符串' },
+          method: { type: 'string', description: 'HTTP方法，可选值：GET、POST、PUT、DELETE、PATCH、SOAP（SOAP 为 WebService 接口，实际以 POST + XML 报文收发）', enum: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'SOAP'] },
+          response_body: { type: 'string', description: '默认返回数据（规则未命中时的兜底）：SOAP 接口为 XML 字符串，其他为有效的 JSON 字符串' },
+          response_rules: RESPONSE_RULES_SCHEMA,
           response_status: { type: 'integer', description: 'HTTP响应状态码，默认200' },
-          content_type: { type: 'string', description: '响应内容类型，默认 application/json; charset=utf-8' },
-          error_format: { type: 'string', description: '错误响应格式，必须是有效的JSON字符串，支持占位符：{{code}} {{message}} {{field}}' },
+          content_type: { type: 'string', description: '响应内容类型，默认 JSON 为 application/json; charset=utf-8，SOAP 为 text/xml; charset=utf-8' },
+          error_format: { type: 'string', description: '错误响应模板：SOAP 接口为 XML 字符串（SOAP Fault），其他为有效的 JSON 字符串，均支持占位符：{{code}} {{message}} {{field}}' },
           description: { type: 'string', description: '接口备注说明' },
           source_file_id: { type: 'integer', description: '挂载的上传文件ID（可选）' },
-          params: { type: 'array', description: '入参定义数组' },
+          params: { type: 'array', description: '入参定义数组，每项含 name/location/type/required 等，location 可选 query/body/path/xml（xml 仅 SOAP 接口，表示参数在 SOAP 报文 XML 中的标签）' },
           headers: { type: 'array', description: '请求头校验数组' }
         },
         required: ['name', 'path', 'method', 'response_body', 'error_format']
@@ -83,7 +99,8 @@ const TOOLS = [
           name: { type: 'string', description: '接口名称' },
           path: { type: 'string', description: '访问路径' },
           method: { type: 'string', description: 'HTTP方法' },
-          response_body: { type: 'string', description: '返回的JSON数据' },
+          response_body: { type: 'string', description: '默认返回的JSON数据（规则未命中时返回）' },
+          response_rules: { ...RESPONSE_RULES_SCHEMA, description: RESPONSE_RULES_SCHEMA.description + ' 注意：传此字段会整体替换该接口全部规则，传 [] 清空；只想追加或修改部分规则时，请先 getConfig 获取现有规则并合并后传完整数组。' },
           response_status: { type: 'integer', description: 'HTTP响应状态码' },
           content_type: { type: 'string', description: '响应内容类型' },
           error_format: { type: 'string', description: '错误响应格式' },
@@ -344,18 +361,24 @@ async function _runAgentLoop(conversationId, fileIds, historyMessages, userText)
 接口配置参数说明：
 - name: 接口名称（必填）
 - path: 访问路径，必须以 / 开头（必填）
-- method: HTTP方法，可选值：GET、POST、PUT、DELETE、PATCH（必填）
-- response_body: 返回的JSON数据，必须是有效的JSON字符串（必填）
+- method: HTTP方法，可选值：GET、POST、PUT、DELETE、PATCH、SOAP（必填）
+- response_body: 默认返回数据（规则未命中时的兜底），SOAP 接口为 XML 字符串，其他必须是有效的JSON字符串（必填）
+- response_rules: 条件返回规则数组（可选），每项为 { location: "query|body|path|xml", field: "参数名或嵌套点路径", value: "精确匹配值字符串", response_body: "命中后返回的数据字符串（非 SOAP 为合法 JSON，SOAP 为合法 XML）" }。按数组顺序匹配第一条，未命中返回 response_body
 - response_status: HTTP响应状态码，默认200
-- content_type: 响应内容类型，默认 application/json; charset=utf-8
-- error_format: 错误响应格式，必须是有效的JSON字符串，支持占位符：{{code}} {{message}} {{field}}（必填）
+- content_type: 响应内容类型，默认 JSON 为 application/json; charset=utf-8，SOAP 为 text/xml; charset=utf-8
+- error_format: 错误响应模板，SOAP 接口为 XML 字符串（SOAP Fault），其他必须是有效的JSON字符串，均支持占位符：{{code}} {{message}} {{field}}（必填）
 - description: 接口备注说明（可选）
 - source_file_id: 挂载的上传文件ID（可选），表示该接口是从哪个上传文件衍生而来的
-- params: 入参定义数组（可选）
+- params: 入参定义数组（可选），location 可选 query/body/path/xml（xml 仅 SOAP 接口，表示参数是 SOAP 报文 XML 中的标签名）
 - headers: 请求头校验数组（可选）
 
 注意：
+- SOAP 接口的 response_body 和 error_format 必须是有效的 XML 字符串；其余接口必须是有效的JSON字符串
+- 创建 SOAP 接口时，建议 error_format 使用标准 SOAP Fault 结构（soapenv:Envelope + soapenv:Fault），占位符 {{code}} {{message}} {{field}} 放在 XML 文本中
 - 创建或更新接口时，response_body 和 error_format 必须是有效的JSON字符串
+- response_rules 中每项的 response_body 同样遵循接口类型要求（非 SOAP 为合法 JSON 字符串，SOAP 为合法 XML 字符串）；规则只替换返回体，不改变响应状态码和错误格式
+- 使用 updateConfig 修改 response_rules 时，该字段会整体替换已有规则。若用户只要求新增或修改某一条规则，必须先 getConfig 获取现有 response_rules，合并后传完整数组（传 [] 表示清空规则）；未传 response_rules 时原有规则保持不变
+- 例如用户要求“某接口在处方号 outPresId=A 时返回 A 的数据、outPresId=B 时返回 B 的数据”，配置两条规则：{location:"query", field:"outPresId", value:"A", response_body:"A的数据JSON字符串"} 和 {location:"query", field:"outPresId", value:"B", response_body:"B的数据JSON字符串"}；若用户未提供完整报文，可先基于该接口现有 response_body 复制后按要求调整内容
 - path 必须以 / 开头
 - 如果用户基于某个文件创建接口，建议在 description 里说明该接口来自哪个文件，并把 source_file_id 设为对应文件ID
 - 回复时要用中文，保持友好自然`

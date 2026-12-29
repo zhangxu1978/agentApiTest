@@ -18,6 +18,21 @@ const API = {
   clearLogs: () => fetch('/admin/api/logs', { method: 'DELETE' }).then((r) => r.json())
 };
 
+const SOAP_CONTENT_TYPE = 'text/xml; charset=utf-8';
+const DEFAULT_ERROR_FORMAT_JSON = '{\n  "code": 1001,\n  "message": "{{message}}",\n  "field": "{{field}}"\n}';
+const SOAP_FAULT_TEMPLATE = `<?xml version="1.0" encoding="utf-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
+  <soapenv:Body>
+    <soapenv:Fault>
+      <faultcode>{{code}}</faultcode>
+      <faultstring>{{message}}</faultstring>
+      <detail>
+        <field>{{field}}</field>
+      </detail>
+    </soapenv:Fault>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+
 const state = {
   list: [],
   filter: '',
@@ -113,7 +128,8 @@ function emptyDraft() {
     content_type: 'application/json; charset=utf-8',
     response_status: 200,
     response_body: '{\n  "code": 0,\n  "message": "ok",\n  "data": {}\n}',
-    error_format: '{\n  "code": 1001,\n  "message": "{{message}}",\n  "field": "{{field}}"\n}',
+    response_rules: [],
+    error_format: DEFAULT_ERROR_FORMAT_JSON,
     description: '',
     params: [],
     headers: []
@@ -136,6 +152,7 @@ async function selectConfig(id) {
     content_type: cfg.content_type,
     response_status: cfg.response_status,
     response_body: cfg.response_body,
+    response_rules: JSON.parse(JSON.stringify(cfg.response_rules || [])),
     error_format: cfg.error_format,
     description: cfg.description || '',
     params: ensureChildrenArray(cfg.params || []),
@@ -155,6 +172,7 @@ function loadDraftFromFullConfig(cfg) {
     content_type: cfg.content_type,
     response_status: cfg.response_status,
     response_body: cfg.response_body,
+    response_rules: JSON.parse(JSON.stringify(cfg.response_rules || [])),
     error_format: cfg.error_format,
     description: cfg.description || '',
     params: ensureChildrenArray(cfg.params || []),
@@ -195,11 +213,99 @@ function showEditor() {
   $('f-description').value = state.draft.description;
   $('f-response-body').value = state.draft.response_body;
   $('f-error-format').value = state.draft.error_format;
-  validateJsonArea('response-body');
-  validateJsonArea('error-format');
+  applySoapUi();
 
   renderHeaderRows();
   renderParamRows();
+  renderResponseRules();
+}
+
+function updateResponseRuleStatus(rule, statusNode) {
+  if (state.draft.method === 'SOAP') {
+    const doc = new DOMParser().parseFromString(rule.response_body || '', 'application/xml');
+    const err = doc.querySelector('parsererror');
+    statusNode.textContent = err ? 'XML 错误：' + err.textContent.split('\n')[0] : 'XML 合法';
+    statusNode.className = err ? 'muted err response-rule-status' : 'muted ok response-rule-status';
+    return;
+  }
+  try {
+    JSON.parse(rule.response_body || '');
+    statusNode.textContent = 'JSON 合法';
+    statusNode.className = 'muted ok response-rule-status';
+  } catch (e) {
+    statusNode.textContent = 'JSON 错误：' + e.message;
+    statusNode.className = 'muted err response-rule-status';
+  }
+}
+
+function renderResponseRules() {
+  const container = $('response-rule-list');
+  if (!container) return;
+  container.innerHTML = '';
+  if (!Array.isArray(state.draft.response_rules)) state.draft.response_rules = [];
+  state.draft.response_rules.forEach((rule, idx) => container.appendChild(responseRuleCard(rule, idx)));
+}
+
+function responseRuleCard(rule, idx) {
+  const rules = state.draft.response_rules;
+  const card = el('div', { class: 'response-rule-item' });
+  const head = el('div', { class: 'response-rule-head' });
+
+  const locationLabel = el('label', {}, el('span', {}, '参数位置'));
+  locationLabel.appendChild(select(['query', 'body', 'path', 'xml'], rule.location, (v) => { rule.location = v; }));
+  head.appendChild(locationLabel);
+
+  head.appendChild(el('label', {},
+    el('span', {}, '参数名 *'),
+    el('input', {
+      type: 'text', value: rule.field || '', placeholder: '如 outPresId 或 input.req_info.pres_no',
+      oninput: (e) => { rule.field = e.target.value; }
+    })
+  ));
+  head.appendChild(el('label', {},
+    el('span', {}, '匹配值 *'),
+    el('input', {
+      type: 'text', value: rule.value ?? '', placeholder: '如 A',
+      oninput: (e) => { rule.value = e.target.value; }
+    })
+  ));
+
+  const actions = el('div', { class: 'response-rule-actions' });
+  actions.appendChild(el('button', {
+    class: 'btn btn-mini', type: 'button', title: '上移',
+    onclick: () => {
+      if (idx === 0) return;
+      [rules[idx - 1], rules[idx]] = [rules[idx], rules[idx - 1]];
+      renderResponseRules();
+    }
+  }, '↑'));
+  actions.appendChild(el('button', {
+    class: 'btn btn-mini', type: 'button', title: '下移',
+    onclick: () => {
+      if (idx >= rules.length - 1) return;
+      [rules[idx + 1], rules[idx]] = [rules[idx], rules[idx + 1]];
+      renderResponseRules();
+    }
+  }, '↓'));
+  actions.appendChild(el('button', {
+    class: 'btn btn-mini btn-danger', type: 'button', title: '删除规则',
+    onclick: () => { rules.splice(idx, 1); renderResponseRules(); }
+  }, '✕'));
+  head.appendChild(actions);
+  card.appendChild(head);
+
+  const statusNode = el('small', { class: 'muted response-rule-status' });
+  const textarea = el('textarea', {
+    class: 'code-area', rows: '4', spellcheck: 'false',
+    oninput: (e) => { rule.response_body = e.target.value; updateResponseRuleStatus(rule, statusNode); }
+  }, rule.response_body || '');
+  card.appendChild(el('div', { class: 'response-rule-body' },
+    el('label', {}, el('span', {}, state.draft.method === 'SOAP' ? '命中后返回数据 (XML) *' : '命中后返回数据 (JSON) *')),
+    textarea,
+    statusNode
+  ));
+  updateResponseRuleStatus(rule, statusNode);
+  return card;
 }
 
 function renderHeaderRows() {
@@ -284,7 +390,7 @@ function paramRow(p, depth, isChild) {
 
   // Location (only for top-level)
   if (!isChild) {
-    tr.appendChild(el('td', {}, select(['query', 'body', 'path'], p.location, (v) => (p.location = v))));
+    tr.appendChild(el('td', {}, select(['query', 'body', 'path', 'xml'], p.location, (v) => (p.location = v))));
   } else {
     const empty = el('td', {});
     empty.style.color = 'var(--muted)';
@@ -424,6 +530,12 @@ async function saveConfig() {
     content_type: state.draft.content_type,
     response_status: state.draft.response_status,
     response_body: state.draft.response_body,
+    response_rules: state.draft.response_rules.map((r) => ({
+      location: r.location,
+      field: r.field,
+      value: r.value,
+      response_body: r.response_body
+    })),
     error_format: state.draft.error_format,
     description: state.draft.description,
     params: state.draft.params.map(stripParamServerFields),
@@ -472,6 +584,19 @@ async function cancelEdit() {
 function validateJsonArea(name) {
   const ta = $('f-' + name);
   const status = $('f-' + name + '-status');
+  // SOAP 接口：response_body / error_format 为 XML
+  if (state.draft && state.draft.method === 'SOAP') {
+    const doc = new DOMParser().parseFromString(ta.value, 'application/xml');
+    const err = doc.querySelector('parsererror');
+    if (err) {
+      status.textContent = 'XML 错误：' + err.textContent.split('\n')[0];
+      status.className = 'muted err';
+    } else {
+      status.textContent = 'XML 合法';
+      status.className = 'muted ok';
+    }
+    return;
+  }
   try {
     JSON.parse(ta.value);
     status.textContent = 'JSON 合法';
@@ -482,11 +607,64 @@ function validateJsonArea(name) {
   }
 }
 
+// 切换为 SOAP 时的联动：默认 Content-Type、error_format 换成 SOAP Fault 模板
+function applySoapUi() {
+  const isSoap = state.draft.method === 'SOAP';
+  if (isSoap) {
+    if (!$('f-content-type').value.trim() || $('f-content-type').value.includes('application/json')) {
+      $('f-content-type').value = SOAP_CONTENT_TYPE;
+    }
+    const cur = $('f-error-format').value.trim();
+    if (!cur || $('f-error-format').value === DEFAULT_ERROR_FORMAT_JSON) {
+      $('f-error-format').value = SOAP_FAULT_TEMPLATE;
+    }
+  }
+  validateJsonArea('response-body');
+  validateJsonArea('error-format');
+}
+
+// 根据入参定义生成 XML 元素（object/array 按 children 递归）
+function buildXmlElement(name, p, indent) {
+  const pad = ' '.repeat(indent);
+  if (p.type === 'object' && Array.isArray(p.children) && p.children.length) {
+    const inner = p.children.map((c) => buildXmlElement(c.name, c, indent + 2)).join('\n');
+    return `${pad}<${name}>\n${inner}\n${pad}</${name}>`;
+  }
+  if (p.type === 'array' && Array.isArray(p.children) && p.children.length) {
+    const inner = p.children.map((c) => buildXmlElement(c.name, c, indent + 4)).join('\n');
+    return `${pad}<${name}>\n${' '.repeat(indent + 2)}<item>\n${inner}\n${' '.repeat(indent + 2)}</item>\n${pad}</${name}>`;
+  }
+  const def = p.type === 'number' ? '0' : (p.type === 'boolean' ? 'true' : '');
+  return `${pad}<${name}>${def}</${name}>`;
+}
+
+// 生成测试用 SOAP 报文：Body 内操作元素名取路径最后一段
+function buildTestEnvelope() {
+  const opName = (state.draft.path || '').split('/').filter(Boolean).pop() || 'Request';
+  const xmlParams = state.draft.params.filter((p) => p.location === 'xml');
+  const inner = xmlParams.length
+    ? xmlParams.map((p) => buildXmlElement(p.name, p, 6)).join('\n')
+    : '      <!-- 未定义位置为 xml 的入参 -->';
+  return `<?xml version="1.0" encoding="utf-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <${opName}>
+${inner}
+    </${opName}>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+}
+
 function openTestModal() {
   $('test-result').classList.add('hidden');
+  const isSoap = state.draft.method === 'SOAP';
   $('t-query').value = '{}';
   $('t-body').value = state.draft.method === 'GET' ? '{}' : '{}';
   $('t-headers').value = '{}';
+  $('t-body-label').classList.toggle('hidden', isSoap);
+  $('t-soap-label').classList.toggle('hidden', !isSoap);
+  if (isSoap) $('t-soap-body').value = buildTestEnvelope();
   $('test-title').textContent = `测试调用 - ${state.draft.method} ${state.draft.path}`;
   $('test-modal').classList.remove('hidden');
 }
@@ -496,11 +674,16 @@ function closeTestModal() {
 }
 
 async function doTest() {
-  let query, body, headers;
+  let query, body, headers, soapXml;
+  const isSoap = state.draft.method === 'SOAP';
   try {
     query = JSON.parse($('t-query').value || '{}');
-    body = JSON.parse($('t-body').value || '{}');
     headers = JSON.parse($('t-headers').value || '{}');
+    if (isSoap) {
+      soapXml = $('t-soap-body').value;
+    } else {
+      body = JSON.parse($('t-body').value || '{}');
+    }
   } catch (e) {
     toast('JSON 解析错误：' + e.message, 'err');
     return;
@@ -509,16 +692,21 @@ async function doTest() {
   const queryStr = new URLSearchParams(query).toString();
   const url = location.origin + path + (queryStr ? '?' + queryStr : '');
   $('t-url').textContent = url;
-  $('t-method').textContent = state.draft.method;
+  $('t-method').textContent = isSoap ? 'POST (SOAP)' : state.draft.method;
   $('t-resp-headers').textContent = '(调用后显示)';
   $('t-resp-body').textContent = '(调用后显示)';
   $('t-status').textContent = '(调用后显示)';
 
   try {
     const resp = await fetch(url, {
-      method: state.draft.method,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers },
-      body: ['GET', 'DELETE'].includes(state.draft.method) ? undefined : JSON.stringify(body)
+      method: isSoap ? 'POST' : state.draft.method,
+      headers: {
+        'Content-Type': isSoap ? SOAP_CONTENT_TYPE : 'application/json; charset=utf-8',
+        ...headers
+      },
+      body: isSoap
+        ? soapXml
+        : (['GET', 'DELETE'].includes(state.draft.method) ? undefined : JSON.stringify(body))
     });
     $('t-status').textContent = resp.status;
     const hdrs = {};
@@ -655,6 +843,23 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('f-response-body').addEventListener('input', () => validateJsonArea('response-body'));
   $('f-error-format').addEventListener('input', () => validateJsonArea('error-format'));
+  $('btn-add-response-rule').addEventListener('click', () => {
+    if (!Array.isArray(state.draft.response_rules)) state.draft.response_rules = [];
+    collectDraft();
+    state.draft.response_rules.push({
+      location: 'query',
+      field: '',
+      value: '',
+      response_body: state.draft.response_body || ''
+    });
+    renderResponseRules();
+  });
+  $('f-method').addEventListener('change', (e) => {
+    collectDraft();
+    state.draft.method = e.target.value;
+    applySoapUi();
+    renderResponseRules();
+  });
 
   $('btn-toggle-logs').addEventListener('click', toggleLogs);
   $('btn-refresh-logs').addEventListener('click', refreshLogs);

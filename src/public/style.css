@@ -44,6 +44,7 @@
   --put: var(--orange);
   --delete: var(--rouge-deep);
   --patch: var(--purple);
+  --soap: var(--rouge);
   --code-bg: #ede4cd;
 
   --font-serif: "Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "SimSun", "STSong", serif;
@@ -282,6 +283,7 @@
 [data-theme="chinese"] .method-PUT    { background: var(--orange); }
 [data-theme="chinese"] .method-DELETE { background: var(--rouge-deep); }
 [data-theme="chinese"] .method-PATCH  { background: var(--purple); }
+[data-theme="chinese"] .method-SOAP   { background: var(--rouge); }
 
 [data-theme="chinese"] .editor-header h2 {
   font-family: var(--font-kai);
@@ -574,6 +576,7 @@ body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 .method-PUT { background: var(--put); }
 .method-DELETE { background: var(--delete); }
 .method-PATCH { background: var(--patch); }
+.method-SOAP { background: var(--soap); }
 
 .content { flex: 1 1 auto; overflow-y: auto; padding: 20px; }
 .empty { color: var(--muted); padding: 40px; text-align: center; }
@@ -800,4 +803,48 @@ code {
   padding: 1px 5px;
   border-radius: 3px;
   font-size: 12px;
+}
+
+.response-rule-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  background: var(--panel-2);
+  padding: 12px;
+  margin-bottom: 10px;
+}
+.response-rule-head {
+  display: grid;
+  grid-template-columns: 120px minmax(180px, 1.3fr) minmax(140px, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 8px;
+}
+.response-rule-head label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.response-rule-head input,
+.response-rule-head select {
+  width: 100%;
+  box-sizing: border-box;
+}
+.response-rule-actions {
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+.response-rule-body label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.response-rule-body textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.response-rule-status { display: block; margin-top: 4px; }
+@media (max-width: 1100px) {
+  .response-rule-head { grid-template-columns: 1fr 1fr; }
 }

@@ -127,6 +127,7 @@ function ensureColumn(table, column, decl) {
 ensureColumn('api_params', 'parent_id',   'parent_id INTEGER');
 ensureColumn('api_params', 'order_index', 'order_index INTEGER NOT NULL DEFAULT 0');
 ensureColumn('api_configs', 'source_file_id', 'source_file_id INTEGER');
+ensureColumn('api_configs', 'response_rules', "response_rules TEXT NOT NULL DEFAULT '[]'");
 ensureColumn('agent_conversations', 'external_id', 'external_id TEXT');
 
 // 依赖上面新增列的索引，必须在 ensureColumn 之后再创建

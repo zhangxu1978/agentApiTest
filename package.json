@@ -10,6 +10,7 @@
   "dependencies": {
     "better-sqlite3": "^12.11.1",
     "express": "^4.19.2",
+    "fast-xml-parser": "^5.12.1",
     "multer": "^2.2.0"
   },
   "devDependencies": {

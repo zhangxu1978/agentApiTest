@@ -1,10 +1,25 @@
 'use strict';
 
+const { findXmlElement } = require('./soap');
+
 function getByLocation(req, location) {
   if (location === 'query') return req.query || {};
   if (location === 'body') return req.body && typeof req.body === 'object' ? req.body : {};
   if (location === 'path') return req.params || {};
   return {};
+}
+
+// XML 文本值宽松类型判断（fast-xml-parser 会把纯数字文本转为 number）
+function xmlTypeMatches(raw, type) {
+  switch (type) {
+    case 'number':
+      if (typeof raw === 'number' && Number.isFinite(raw)) return true;
+      return typeof raw === 'string' && raw !== '' && !isNaN(Number(raw));
+    case 'boolean':
+      return typeof raw === 'boolean' || raw === 'true' || raw === 'false';
+    default:
+      return typeMatches(raw, type);
+  }
 }
 
 function typeMatches(raw, type) {
@@ -66,7 +81,7 @@ function validateHeaders(config, req) {
   return errors;
 }
 
-function validateNode(param, value, path, errors) {
+function validateNode(param, value, path, errors, isXml = false) {
   // path: dotted path from root
   if (value === undefined) {
     if (param.required) {
@@ -80,7 +95,8 @@ function validateNode(param, value, path, errors) {
     return;
   }
   // value is present
-  if (!typeMatches(value, param.type)) {
+  const matched = isXml ? xmlTypeMatches(value, param.type) : typeMatches(value, param.type);
+  if (!matched) {
     errors.push({
       field: path,
       location: 'body',
@@ -137,7 +153,7 @@ function validateNode(param, value, path, errors) {
     for (const child of param.children) {
       const childPath = path + '.' + child.name;
       const childValue = value[child.name];
-      validateNode(child, childValue, childPath, errors);
+      validateNode(child, childValue, childPath, errors, isXml);
     }
   }
 
@@ -150,7 +166,7 @@ function validateNode(param, value, path, errors) {
       // We treat each child as applying to every element
       for (const child of param.children) {
         const childPath = `${path}[${i}].${child.name}`;
-        validateNode(child, elem[child.name], childPath, errors);
+        validateNode(child, elem[child.name], childPath, errors, isXml);
       }
     }
   }
@@ -190,6 +206,11 @@ function validateParamsTree(config, req) {
       const hasKey = Object.prototype.hasOwnProperty.call(source, p.name);
       const value = hasKey ? source[p.name] : undefined;
       validateNode(p, value, p.name, errors);
+    } else if (p.location === 'xml') {
+      // SOAP 报文中的元素，req.xmlBody 由 mock 路由解析后挂载
+      const source = req.xmlBody || {};
+      const value = findXmlElement(source, p.name);
+      validateNode(p, value, p.name, errors, true);
     }
   }
   return errors;

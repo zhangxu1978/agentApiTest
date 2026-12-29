@@ -8,7 +8,7 @@
 3. **请求头**（必填 + 正则校验）
 4. **入参**（位置 `query/body/path`、类型 `string/number/boolean/object/array`、必填、最小/最大长度、最小/最大值、正则）
 5. **内容类型**（`Content-Type`，默认 `application/json; charset=utf-8`）
-6. **返回数据**（预设 JSON 响应）
+6. **返回数据**（默认 JSON 响应，支持按参数值配置条件返回规则 `response_rules`）
 7. **错误格式**（JSON 模板，支持 `{{code}}` `{{message}}` `{{field}}` 占位符）
 
 外部按配置好的路径访问，参数缺失/类型错误/长度越界/正则不匹配时，按错误格式返回。
@@ -95,6 +95,28 @@ curl.exe -X POST http://localhost:3000/api/auth/login `
   -d '{"username":123,"password":"secret"}'
 ```
 返回：`{"code":"TYPE_ERROR","message":"username 类型应为 string","field":"username"}`
+
+---
+
+## 条件返回数据（response_rules）
+
+在「返回数据」上方的「条件返回规则」面板可添加规则，也可以让 AI 助手通过 `createConfig` / `updateConfig` 的 `response_rules` 参数配置。
+
+- 每条规则包含 `location`（`query/body/path/xml`）、`field`（参数名，支持 `input.req_info.pres_no` 这类点路径）、`value`（精确匹配值，按字符串比较）、`response_body`（命中后返回的 JSON 字符串；SOAP 接口为 XML 字符串）。
+- 规则按数组顺序匹配，命中第一条即返回对应 `response_body`；未配置规则或未命中任何规则时，返回默认 `response_body`。
+- 先执行原有入参/请求头校验，校验失败仍返回错误格式；规则只替换返回体，HTTP 状态码和 Content-Type 沿用接口配置。
+- 管理 API 更新时：不传 `response_rules` 保留原规则，传 `response_rules: []` 清空规则。
+
+例如「众阳-处方明细查询」（处方号参数为 query 的 `outPresId`）：
+
+```json
+[
+  { "location": "query", "field": "outPresId", "value": "A", "response_body": "{\"code\":\"0000\",\"data\":[{\"outPresId\":\"A\"}]}" },
+  { "location": "query", "field": "outPresId", "value": "B", "response_body": "{\"code\":\"0000\",\"data\":[{\"outPresId\":\"B\"}]}" }
+]
+```
+
+请求 `?outPresId=A` 返回 A 的数据，`?outPresId=B` 返回 B 的数据，其他 `outPresId` 返回默认 `response_body`。
 
 ---
 
